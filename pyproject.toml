@@ -1,0 +1,40 @@
+[project]
+name = "molizane-harness"
+version = "0.1.0"
+description = "A Deep Agents assistant with Graphiti-backed long-term memory"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "deepagents>=0.7.0a6",
+    "graphiti-core>=0.29.2",
+    "langchain-openrouter>=0.2.7",
+    "langfuse>=4.14.1",
+    "mcp>=1.27,<2",
+    "openai>=2.48.0",
+    "python-dotenv>=1.1.1",
+    "tavily-python>=0.7.12",
+]
+
+[project.scripts]
+mol-agent = "molizane_harness.deepagents_cli:main"
+molizane-memory-mcp = "molizane_harness.mcp_server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "pytest-asyncio>=1.3.0",
+    "ruff>=0.12.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "E", "F", "I", "UP"]

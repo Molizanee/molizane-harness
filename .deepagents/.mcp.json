@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "molizane-memory": {
+      "command": "uv",
+      "args": [
+        "run",
+        "molizane-memory-mcp"
+      ],
+      "allowedTools": [
+        "web_search",
+        "query_graphiti_memory",
+        "create_new_graphiti_memory"
+      ]
+    }
+  }
+}
