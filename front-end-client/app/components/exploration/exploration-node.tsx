@@ -12,6 +12,7 @@ import {
   Paperclip,
   RefreshCw,
   SlidersHorizontal,
+  Trash2,
   X,
 } from "lucide-react";
 import { Badge } from "~/components/ui/badge";
@@ -24,7 +25,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { MODEL_OPTIONS, SKILL_OPTIONS, TOOL_OPTIONS } from "~/lib/exploration/agent-config";
 import { FILE_CATEGORY_ICON, formatFileSize } from "~/lib/exploration/file-type";
 import { GLASS_POPOVER } from "~/lib/exploration/glass";
-import { useExplorationStore } from "~/lib/exploration/store";
+import { ROOT_ID, useExplorationStore } from "~/lib/exploration/store";
 import type { ExplorationNodeType, ExplorationSide, FileNodeType } from "~/lib/exploration/types";
 import { cn } from "~/lib/utils";
 
@@ -60,6 +61,16 @@ const SIDE_HANDLES: Array<{
   },
 ];
 
+// When the mouse hovers a connection bound to a side, that side's "new
+// connection" button slides out of the way (perpendicular to the arrow) so
+// the existing edge can be grabbed without starting a new one.
+const DODGE_OFFSET: Record<ExplorationSide, string> = {
+  left: "-translate-y-[50px]",
+  right: "-translate-y-[50px]",
+  top: "-translate-x-[50px]",
+  bottom: "-translate-x-[50px]",
+};
+
 const TARGET_HANDLES: Array<{ side: ExplorationSide; position: Position; className: string }> = [
   { side: "top", position: Position.Top, className: "top-0 left-1/2 -translate-x-1/2 -translate-y-1/2" },
   { side: "right", position: Position.Right, className: "right-0 top-1/2 translate-x-1/2 -translate-y-1/2" },
@@ -75,6 +86,7 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
 
   const submit = useExplorationStore((s) => s.submit);
   const setCurrentIndex = useExplorationStore((s) => s.setCurrentIndex);
+  const deleteNode = useExplorationStore((s) => s.deleteNode);
   const hasParent = useExplorationStore((s) => s.hasParent(id));
   const attachFiles = useExplorationStore((s) => s.attachFiles);
   const removeFile = useExplorationStore((s) => s.removeFile);
@@ -86,10 +98,35 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
   const edges = useExplorationStore((s) => s.edges);
   const dragCounter = useRef(0);
 
-  // True while a connection is being dragged from another node, so the whole
-  // box becomes a drop target (Excalidraw-style binding).
-  const isConnectionTarget = useConnection(
-    (c) => c.inProgress && c.fromNode?.id !== id,
+  // While a connection is dragged from another node, the whole box becomes a
+  // drop zone (Excalidraw-style binding). Which overlay activates depends on
+  // the loose end: dragging from a source handle means the target end is
+  // loose; dragging an edge's source end starts from its target handle.
+  const isTargetCandidate = useConnection(
+    (c) => c.inProgress && c.fromNode?.id !== id && c.fromHandle?.type === "source",
+  );
+  const isSourceCandidate = useConnection(
+    (c) => c.inProgress && c.fromNode?.id !== id && c.fromHandle?.type === "target",
+  );
+
+  // Sides of this node occupied by the hovered edge, as "a,b" so the selector
+  // returns a stable primitive (no re-render for unaffected nodes).
+  const dodgedSidesKey = useExplorationStore((s) => {
+    if (!s.hoveredEdgeId) return "";
+    const edge = s.edges.find((e) => e.id === s.hoveredEdgeId);
+    if (!edge) return "";
+    const sides: string[] = [];
+    if (edge.source === id && edge.sourceHandle?.startsWith("source-")) {
+      sides.push(edge.sourceHandle.replace("source-", ""));
+    }
+    if (edge.target === id && edge.targetHandle?.startsWith("target-")) {
+      sides.push(edge.targetHandle.replace("target-", ""));
+    }
+    return sides.join(",");
+  });
+  const dodgedSides = useMemo(
+    () => new Set(dodgedSidesKey.split(",").filter(Boolean)),
+    [dodgedSidesKey],
   );
 
   const contextChips = useMemo(
@@ -183,22 +220,39 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {SIDE_HANDLES.map(({ side, position, Icon, className }) => (
-        <Handle
-          key={side}
-          id={`source-${side}`}
-          type="source"
-          position={position}
-          className={cn(
-            "!flex !h-7 !w-7 !items-center !justify-center !rounded-full !border !border-border",
-            "!bg-background !opacity-0 !shadow-sm transition-opacity duration-150",
-            "group-hover:!opacity-100 hover:!bg-accent",
-            className,
-          )}
-        >
-          <Icon className="pointer-events-none h-3.5 w-3.5 text-muted-foreground" />
-        </Handle>
-      ))}
+      {SIDE_HANDLES.map(({ side, position, Icon, className }) => {
+        const dodging = dodgedSides.has(side);
+        return (
+          <Handle
+            key={side}
+            id={`source-${side}`}
+            type="source"
+            position={position}
+            className={cn(
+              // The Handle itself stays put (it anchors edges); the visible
+              // button is the child span, which can dodge without moving
+              // edge endpoints.
+              "!h-7 !w-7 !rounded-full !border-none !bg-transparent !opacity-0 !shadow-none",
+              "transition-opacity duration-150 group-hover:!opacity-100",
+              // Surface the precise anchors while an edge's source end is
+              // being re-linked toward this node.
+              isSourceCandidate && "!opacity-100",
+              dodging && "!pointer-events-none !opacity-100",
+              className,
+            )}
+          >
+            <span
+              className={cn(
+                "flex h-7 w-7 items-center justify-center rounded-full border border-border",
+                "bg-background shadow-sm transition-transform duration-150 hover:bg-accent",
+                dodging && ["pointer-events-auto", DODGE_OFFSET[side]],
+              )}
+            >
+              <Icon className="pointer-events-none h-3.5 w-3.5 text-muted-foreground" />
+            </span>
+          </Handle>
+        );
+      })}
 
       {TARGET_HANDLES.map(({ side, position, className }) => (
         <Handle
@@ -206,7 +260,15 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
           id={`target-${side}`}
           type="target"
           position={position}
-          className={cn("!h-2 !w-2 !border-none !bg-transparent !opacity-0", className)}
+          className={cn(
+            // Snap dots on the four sides while this node can receive the
+            // loose target end (Excalidraw's midpoint indicators).
+            isTargetCandidate
+              ? "!h-2.5 !w-2.5 !rounded-full !border-2 !border-background !bg-primary/70 !opacity-100"
+              : "!h-2 !w-2 !border-none !bg-transparent !opacity-0",
+            "transition-opacity duration-150",
+            className,
+          )}
         />
       ))}
 
@@ -238,6 +300,7 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
             </SelectContent>
           </Select>
 
+          <div className="flex items-center gap-0.5">
           <Popover>
             <PopoverTrigger asChild>
               <button
@@ -283,6 +346,19 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
               </div>
             </PopoverContent>
           </Popover>
+
+          {/* The start of the graph can't be deleted. */}
+          {id !== ROOT_ID && (
+            <button
+              type="button"
+              aria-label="Delete chat box"
+              onClick={() => deleteNode(id)}
+              className="rounded-full p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+          </div>
         </div>
 
         {contextChips.length > 0 && (
@@ -466,8 +542,24 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
         )}
       </div>
 
-      {/* Whole-box drop target for connections, active only while dragging
-          one, so it never blocks typing, clicks, or node dragging. */}
+      {/* The first chatbox is the start of the graph. */}
+      {id === ROOT_ID && (
+        <span
+          className={cn(
+            "pointer-events-none absolute -top-2.5 left-4 z-10 rounded-full",
+            "border border-emerald-300/70 bg-emerald-100 px-2.5 py-0.5",
+            "text-[10px] font-semibold text-emerald-700",
+            "dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400",
+          )}
+        >
+          start
+        </span>
+      )}
+
+      {/* Whole-box drop targets for connections, active only while dragging
+          one, so they never block typing, clicks, or node dragging. Strict
+          connection mode requires matching handle types, so there is one
+          overlay per type; at most one is pointer-active per drag. */}
       <Handle
         id="target-overlay"
         type="target"
@@ -476,7 +568,20 @@ function ExplorationNodeComponent({ id, data }: NodeProps<ExplorationNodeType>) 
         className={cn(
           "!absolute !inset-0 !h-full !w-full !transform-none !rounded-3xl",
           "!border-2 !border-transparent !bg-transparent !opacity-100",
-          isConnectionTarget ? "!pointer-events-auto" : "!pointer-events-none",
+          isTargetCandidate ? "!pointer-events-auto" : "!pointer-events-none",
+          "[&.connectingto]:!border-primary [&.connectingto]:!bg-primary/5",
+          "[&.connectingto:not(.valid)]:!border-destructive [&.connectingto:not(.valid)]:!bg-destructive/5",
+        )}
+      />
+      <Handle
+        id="source-overlay"
+        type="source"
+        position={Position.Left}
+        isConnectableStart={false}
+        className={cn(
+          "!absolute !inset-0 !h-full !w-full !transform-none !rounded-3xl",
+          "!border-2 !border-transparent !bg-transparent !opacity-100",
+          isSourceCandidate ? "!pointer-events-auto" : "!pointer-events-none",
           "[&.connectingto]:!border-primary [&.connectingto]:!bg-primary/5",
           "[&.connectingto:not(.valid)]:!border-destructive [&.connectingto:not(.valid)]:!bg-destructive/5",
         )}

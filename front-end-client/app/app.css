@@ -160,3 +160,54 @@ body {
 .exploration-processing {
   animation: exploration-glow 1.6s ease-in-out infinite;
 }
+
+/* Edge endpoint dots: hidden until the edge is hovered, selected, or one of
+   React Flow's reconnect anchors is hovered (the `updating` class). */
+.exploration-edge-endpoint {
+  fill: var(--primary);
+  stroke: var(--background);
+  stroke-width: 1.5;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.react-flow__edge:hover .exploration-edge-endpoint,
+.react-flow__edge.selected .exploration-edge-endpoint,
+.react-flow__edge.updating .exploration-edge-endpoint {
+  opacity: 1;
+}
+
+/* React Flow's invisible endpoint anchors for reconnection drags. */
+.react-flow__edgeupdater {
+  cursor: grab;
+}
+
+/* Midpoint delete button on a selected edge: renders the connection as
+   "--- x --->" so clicking the x destroys it. */
+.exploration-edge-delete {
+  cursor: pointer;
+  pointer-events: all;
+}
+
+.exploration-edge-delete-bg {
+  fill: var(--background);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.exploration-edge-delete-x {
+  fill: none;
+  stroke: var(--muted-foreground);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.exploration-edge-delete:hover .exploration-edge-delete-bg {
+  stroke: var(--destructive);
+}
+
+.exploration-edge-delete:hover .exploration-edge-delete-x {
+  stroke: var(--destructive);
+}

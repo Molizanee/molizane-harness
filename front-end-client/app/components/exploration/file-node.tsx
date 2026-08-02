@@ -1,9 +1,19 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Handle, Position, useConnection, type NodeProps } from "@xyflow/react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
 import { FILE_CATEGORY_ICON, formatFileSize } from "~/lib/exploration/file-type";
+import { useExplorationStore } from "~/lib/exploration/store";
 import type { ExplorationSide, FileNodeType } from "~/lib/exploration/types";
 import { cn } from "~/lib/utils";
+
+// When the mouse hovers a connection bound to a side, that side's "new
+// connection" button slides out of the way (perpendicular to the arrow).
+const DODGE_OFFSET: Record<ExplorationSide, string> = {
+  left: "-translate-y-[50px]",
+  right: "-translate-y-[50px]",
+  top: "-translate-x-[50px]",
+  bottom: "-translate-x-[50px]",
+};
 
 const SIDE_HANDLES: Array<{
   side: ExplorationSide;
@@ -40,28 +50,59 @@ const SIDE_HANDLES: Array<{
 function FileNodeComponent({ id, data }: NodeProps<FileNodeType>) {
   const Icon = FILE_CATEGORY_ICON[data.category];
 
-  const isConnectionTarget = useConnection(
-    (c) => c.inProgress && c.fromNode?.id !== id,
+  // Files are never targets, but they are valid sources: an edge's source
+  // end (dragged from the edge's target handle) may be re-linked onto a file.
+  const isTargetCandidate = useConnection(
+    (c) => c.inProgress && c.fromNode?.id !== id && c.fromHandle?.type === "source",
+  );
+  const isSourceCandidate = useConnection(
+    (c) => c.inProgress && c.fromNode?.id !== id && c.fromHandle?.type === "target",
+  );
+
+  // Sides of this node occupied by the hovered edge (files are only sources).
+  const dodgedSidesKey = useExplorationStore((s) => {
+    if (!s.hoveredEdgeId) return "";
+    const edge = s.edges.find((e) => e.id === s.hoveredEdgeId);
+    if (!edge || edge.source !== id || !edge.sourceHandle?.startsWith("source-")) return "";
+    return edge.sourceHandle.replace("source-", "");
+  });
+  const dodgedSides = useMemo(
+    () => new Set(dodgedSidesKey.split(",").filter(Boolean)),
+    [dodgedSidesKey],
   );
 
   return (
     <div className="group relative w-[220px]">
-      {SIDE_HANDLES.map(({ side, position, Icon: HandleIcon, className }) => (
-        <Handle
-          key={side}
-          id={`source-${side}`}
-          type="source"
-          position={position}
-          className={cn(
-            "!flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-border",
-            "!bg-background !opacity-0 !shadow-sm transition-opacity duration-150",
-            "group-hover:!opacity-100 hover:!bg-accent",
-            className,
-          )}
-        >
-          <HandleIcon className="pointer-events-none h-3 w-3 text-muted-foreground" />
-        </Handle>
-      ))}
+      {SIDE_HANDLES.map(({ side, position, Icon: HandleIcon, className }) => {
+        const dodging = dodgedSides.has(side);
+        return (
+          <Handle
+            key={side}
+            id={`source-${side}`}
+            type="source"
+            position={position}
+            className={cn(
+              // The Handle stays put (it anchors edges); the visible button
+              // is the child span, which can dodge without moving endpoints.
+              "!h-6 !w-6 !rounded-full !border-none !bg-transparent !opacity-0 !shadow-none",
+              "transition-opacity duration-150 group-hover:!opacity-100",
+              isSourceCandidate && "!opacity-100",
+              dodging && "!pointer-events-none !opacity-100",
+              className,
+            )}
+          >
+            <span
+              className={cn(
+                "flex h-6 w-6 items-center justify-center rounded-full border border-border",
+                "bg-background shadow-sm transition-transform duration-150 hover:bg-accent",
+                dodging && ["pointer-events-auto", DODGE_OFFSET[side]],
+              )}
+            >
+              <HandleIcon className="pointer-events-none h-3 w-3 text-muted-foreground" />
+            </span>
+          </Handle>
+        );
+      })}
 
       <div className="flex items-start gap-2.5 rounded-xl border border-border bg-card p-3 text-card-foreground shadow-none transition-all duration-300 ease-out hover:shadow-lg">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary">
@@ -95,8 +136,22 @@ function FileNodeComponent({ id, data }: NodeProps<FileNodeType>) {
         className={cn(
           "!absolute !inset-0 !h-full !w-full !transform-none !rounded-xl",
           "!border-2 !border-transparent !bg-transparent !opacity-100",
-          isConnectionTarget ? "!pointer-events-auto" : "!pointer-events-none",
+          isTargetCandidate ? "!pointer-events-auto" : "!pointer-events-none",
           "[&.connectingto]:!border-destructive [&.connectingto]:!bg-destructive/5",
+        )}
+      />
+      {/* Re-linking an edge's source end onto this file is a valid move. */}
+      <Handle
+        id="source-overlay"
+        type="source"
+        position={Position.Left}
+        isConnectableStart={false}
+        className={cn(
+          "!absolute !inset-0 !h-full !w-full !transform-none !rounded-xl",
+          "!border-2 !border-transparent !bg-transparent !opacity-100",
+          isSourceCandidate ? "!pointer-events-auto" : "!pointer-events-none",
+          "[&.connectingto]:!border-primary [&.connectingto]:!bg-primary/5",
+          "[&.connectingto:not(.valid)]:!border-destructive [&.connectingto:not(.valid)]:!bg-destructive/5",
         )}
       />
     </div>

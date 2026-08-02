@@ -1,15 +1,20 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
+  ConnectionLineType,
   Controls,
   MarkerType,
   Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  type Edge,
+  type FinalConnectionState,
+  type HandleType,
   type OnConnect,
   type OnConnectEnd,
+  type OnReconnect,
 } from "@xyflow/react";
 import { CalendarDays, Upload } from "lucide-react";
 import "@xyflow/react/dist/style.css";
@@ -19,16 +24,18 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover
 import { useExplorationStore } from "~/lib/exploration/store";
 import type { ExplorationSide } from "~/lib/exploration/types";
 import { cn } from "~/lib/utils";
+import { ExplorationEdge } from "./exploration-edge";
 import { ExplorationNode } from "./exploration-node";
 import { FileNode } from "./file-node";
 
 const nodeTypes = { exploration: ExplorationNode, file: FileNode };
+const edgeTypes = { exploration: ExplorationEdge };
 
 const NODE_WIDTH = 400;
 const NODE_HEIGHT_ESTIMATE = 96;
 
 const GLASS_PILL =
-  "rounded-full border border-white/40 bg-white/60 backdrop-blur-md dark:border-white/10 dark:bg-white/10";
+  "rounded-full border border-gray-300/60 bg-white/60 backdrop-blur-md dark:border-gray-300/20 dark:bg-white/10";
 
 const UPLOAD_ACCEPT = [
   "image/*",
@@ -111,15 +118,92 @@ function Canvas() {
   const addFileNodes = useExplorationStore((s) => s.addFileNodes);
   const connectNodes = useExplorationStore((s) => s.connectNodes);
   const isValidConnection = useExplorationStore((s) => s.isValidConnection);
+  const beginReconnect = useExplorationStore((s) => s.beginReconnect);
+  const endReconnect = useExplorationStore((s) => s.endReconnect);
+  const applyReconnect = useExplorationStore((s) => s.applyReconnect);
+  const deleteEdge = useExplorationStore((s) => s.deleteEdge);
+  const setHoveredEdge = useExplorationStore((s) => s.setHoveredEdge);
   const { screenToFlowPosition } = useReactFlow();
 
+  const onEdgeMouseEnter = useCallback(
+    (_event: React.MouseEvent, edge: Edge) => setHoveredEdge(edge.id),
+    [setHoveredEdge],
+  );
+  const onEdgeMouseLeave = useCallback(() => setHoveredEdge(null), [setHoveredEdge]);
+
+  // Where connections and reconnections get dropped; React Flow's callbacks
+  // don't expose the pointer in flow coordinates, so track it ourselves to
+  // resolve overlay drops to the side facing the pointer.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const track = (event: PointerEvent) => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    };
+    window.addEventListener("pointermove", track);
+    window.addEventListener("pointerdown", track);
+    return () => {
+      window.removeEventListener("pointermove", track);
+      window.removeEventListener("pointerdown", track);
+    };
+  }, []);
+
+  const flowDropPoint = useCallback(
+    () => (lastPointerRef.current ? screenToFlowPosition(lastPointerRef.current) : undefined),
+    [screenToFlowPosition],
+  );
+
   const onConnect: OnConnect = useCallback(
-    (connection) => connectNodes(connection),
-    [connectNodes],
+    (connection) => connectNodes(connection, flowDropPoint()),
+    [connectNodes, flowDropPoint],
+  );
+
+  // True between onReconnectStart and onReconnectEnd if the dragged endpoint
+  // landed on a valid handle.
+  const didReconnectRef = useRef(false);
+
+  const onReconnectStart = useCallback(
+    (_event: React.MouseEvent, edge: Edge) => {
+      didReconnectRef.current = false;
+      beginReconnect(edge.id);
+    },
+    [beginReconnect],
+  );
+
+  const onReconnect: OnReconnect = useCallback(
+    (oldEdge, newConnection) => {
+      didReconnectRef.current = true;
+      applyReconnect(oldEdge, newConnection, flowDropPoint());
+    },
+    [applyReconnect, flowDropPoint],
+  );
+
+  const onReconnectEnd = useCallback(
+    (
+      event: MouseEvent | TouchEvent,
+      edge: Edge,
+      _handleType: HandleType,
+      connectionState: FinalConnectionState,
+    ) => {
+      // Dropping the endpoint on empty canvas removes the connection; an
+      // invalid drop on a node reverts silently (Excalidraw-style unbind).
+      // `toNode` alone can't tell the two apart: it is also null over a node
+      // whose handles are inactive for this drag (e.g. the edge's own node),
+      // so check what is actually under the pointer.
+      if (!didReconnectRef.current && connectionState.toNode == null) {
+        const point = "changedTouches" in event ? event.changedTouches[0] : event;
+        const under = point ? document.elementFromPoint(point.clientX, point.clientY) : null;
+        if (!under?.closest(".react-flow__node")) deleteEdge(edge.id);
+      }
+      endReconnect();
+    },
+    [deleteEdge, endReconnect],
   );
 
   const onConnectEnd: OnConnectEnd = useCallback(
     (event, connectionState) => {
+      // Reconnect drags also fire onConnectEnd; never spawn a child for them.
+      if (useExplorationStore.getState().reconnectingEdgeId) return;
+
       if (connectionState.isValid || !connectionState.fromNode || !connectionState.fromHandle) {
         return;
       }
@@ -188,17 +272,29 @@ function Canvas() {
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
       onConnectEnd={onConnectEnd}
+      onReconnect={onReconnect}
+      onReconnectStart={onReconnectStart}
+      onReconnectEnd={onReconnectEnd}
+      onEdgeMouseEnter={onEdgeMouseEnter}
+      onEdgeMouseLeave={onEdgeMouseLeave}
+      reconnectRadius={12}
+      // Edge endpoints sit exactly on the node side handles; a selected edge
+      // must be raised above the node layer or its reconnect anchors could
+      // never be grabbed (Excalidraw likewise requires selecting the arrow).
+      elevateEdgesOnSelect
       isValidConnection={isValidConnection}
       connectionRadius={48}
+      connectionLineType={ConnectionLineType.SmoothStep}
       onDragOver={onDragOver}
       onDrop={onDrop}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       fitView
       fitViewOptions={{ padding: 0.5, maxZoom: 1 }}
       minZoom={0.2}
       maxZoom={1.5}
       defaultEdgeOptions={{
-        type: "smoothstep",
+        type: "exploration",
         style: { strokeWidth: 1.5, stroke: "#8b8b93" },
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: "#8b8b93" },
       }}
